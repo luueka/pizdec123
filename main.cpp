@@ -1,6 +1,8 @@
 #include "raylib.h"
 #include "hands.h"
 #include "player.h"
+#include "editor.h"
+#include "lights.h"
 
 int main()
 {
@@ -22,14 +24,13 @@ int main()
     cam.fovy = 75.0f;
     cam.projection = CAMERA_PERSPECTIVE;
 
-    // пол с повторяющейся травой
     Texture2D grass = LoadTexture("grass_tile.png");
-    GenTextureMipmaps(&grass);                  // меньше ряби вдали
+    GenTextureMipmaps(&grass);
     SetTextureFilter(grass, TEXTURE_FILTER_POINT);
     SetTextureWrap(grass, TEXTURE_WRAP_REPEAT);
 
     const float groundSize = 40.0f;
-    const float tileSize = 2.0f;                // размер одной плитки в мире
+    const float tileSize = 2.0f;
 
     Mesh mesh = GenMeshPlane(groundSize, groundSize, 10, 10);
     for (int i = 0; i < mesh.vertexCount*2; i++)
@@ -44,43 +45,77 @@ int main()
     player.feet = Vector3{ 0.0f, 0.0f, 6.0f };
     player.onGround = true;
 
-    // препятствия: { min, max }
-    const BoundingBox boxes[] = {
-        { { -1.0f, 0.0f, -1.0f }, { 1.0f, 2.0f, 1.0f } },   // высокий куб
-        { {  2.0f, 0.0f, -1.0f }, { 4.0f, 1.0f, 1.0f } },   // на него можно запрыгнуть
-    };
-    const int boxCount = sizeof(boxes)/sizeof(boxes[0]);
+    static Editor editor = {};
+    LoadMaterials(&editor);
+    LoadLevel(&editor);
+    bool building = false;
+
+    static Lights lights = {};
+    LoadLights(&lights);
+    ground.materials[0].shader = lights.lit;
 
     while (!WindowShouldClose())
     {
-        Vector2 mouse = GetMouseDelta();
-        bool moving = IsKeyDown(KEY_W) || IsKeyDown(KEY_A) ||
-                      IsKeyDown(KEY_S) || IsKeyDown(KEY_D);
+        if (IsKeyPressed(KEY_TAB))
+        {
+            building = !building;
+            if (building)
+            {
+                editor.cam = cam;
+                editor.drag = -1;
+                EnableCursor();
+            }
+            else
+            {
+                SaveLevel(&editor);
+                SaveLamps(&lights);
+                DisableCursor();
+                while (TouchesAny(player.feet, editor.blocks, editor.count))
+                    player.feet.y += 0.5f;
+                cam.target = Vector3Add(cam.target, Vector3Subtract(
+                    Vector3Add(player.feet, Vector3{ 0, EYE_HEIGHT, 0 }), cam.position));
+                cam.position = Vector3Add(player.feet, Vector3{ 0, EYE_HEIGHT, 0 });
+            }
+        }
 
-        // камера считает поворот и желаемое смещение, физика его проверяет
-        Vector3 before = cam.position;
-        UpdateCamera(&cam, CAMERA_FIRST_PERSON);
-        UpdatePlayer(&player, Vector3Subtract(cam.position, before), boxes, boxCount);
+        if (building)
+        {
+            UpdateLamps(&lights, &editor);
+            UpdateEditor(&editor);
+        }
+        else
+        {
+            Vector2 mouse = GetMouseDelta();
+            bool moving = IsKeyDown(KEY_W) || IsKeyDown(KEY_A) ||
+                          IsKeyDown(KEY_S) || IsKeyDown(KEY_D);
 
-        Vector3 eye = Vector3Add(player.feet, Vector3{ 0.0f, EYE_HEIGHT, 0.0f });
-        cam.target = Vector3Add(cam.target, Vector3Subtract(eye, cam.position));
-        cam.position = eye;
+            Vector3 before = cam.position;
+            UpdateCamera(&cam, CAMERA_FIRST_PERSON);
+            UpdatePlayer(&player, Vector3Subtract(cam.position, before),
+                         editor.blocks, editor.count);
 
-        UpdateHands(&hands, moving && player.onGround, mouse);
+            Vector3 eye = Vector3Add(player.feet, Vector3{ 0.0f, EYE_HEIGHT, 0.0f });
+            cam.target = Vector3Add(cam.target, Vector3Subtract(eye, cam.position));
+            cam.position = eye;
+
+            UpdateHands(&hands, moving && player.onGround, mouse);
+        }
+
+        Camera3D view = building ? editor.cam : cam;
+        ApplyLights(&lights, view.position);
 
         BeginTextureMode(rt);
             ClearBackground(Color{ 15, 12, 50, 255 });
-            BeginMode3D(cam);
-                DrawModel(ground, Vector3{ 0, 0, 0 }, 1.0f, Color{ 120, 120, 200, 255 });
-                for (int i = 0; i < boxCount; i++)
-                {
-                    Vector3 size = Vector3Subtract(boxes[i].max, boxes[i].min);
-                    Vector3 center = Vector3Add(boxes[i].min, Vector3Scale(size, 0.5f));
-                    DrawCubeV(center, size, PURPLE);
-                    DrawCubeWiresV(center, size, BLACK);
-                }
+            BeginMode3D(view);
+                DrawModel(ground, Vector3{ 0, 0, 0 }, 1.0f, WHITE);
+                BeginShaderMode(lights.lit);
+                for (int i = 0; i < editor.count; i++)
+                    DrawBlock(&editor.blocks[i], editor.mats[editor.blocks[i].mat], WHITE);
+                EndShaderMode();
+                DrawLamps(&lights, view, building);
+                if (building) DrawEditorGizmo(&editor);
             EndMode3D();
-            DrawArms(&hands, Color{ 140, 130, 210, 255 });
+            if (!building) DrawArms(&hands, Color{ 140, 130, 210, 255 });
         EndTextureMode();
 
         BeginDrawing();
@@ -91,10 +126,15 @@ int main()
                     Rectangle{ 0, 0, (float)GetScreenWidth(), (float)GetScreenHeight() },
                     Vector2{ 0, 0 }, 0.0f, WHITE);
             EndShaderMode();
-            DrawText("69/100", 20, GetScreenHeight() - 40, 30, RAYWHITE);
+            if (building) DrawEditorUI(&editor);
+            else DrawText("69/100", 20, GetScreenHeight() - 40, 30, RAYWHITE);
         EndDrawing();
     }
 
+    SaveLevel(&editor);
+    SaveLamps(&lights);
+    UnloadLights(&lights);
+    UnloadEditor(&editor);
     UnloadModel(ground);
     UnloadTexture(grass);
     UnloadHands(&hands);
