@@ -9,6 +9,11 @@
 #define HAND_SPREAD   175.0f
 #define HAND_SINK      24.0f
 
+// где в left_arm.png находится кулак (доли ширины и высоты картинки). ПОДКРУТИ
+#define HELD_X         0.65f
+#define HELD_Y         0.25f
+#define HELD_SIZE     48.0f
+
 typedef struct {
     Texture2D left, right;
     float time;
@@ -42,7 +47,7 @@ static void UpdateHands(Hands *h, bool moving, Vector2 mouse)
     h->sway = Vector2Lerp(h->sway, target, 1.0f - expf(-10.0f*dt));
 }
 
-static void DrawArm(const Hands *h, Texture2D tex, float side, Color tint)
+static void DrawArm(const Hands *h, Texture2D tex, float side, Color tint, Texture2D held)
 {
     float t = h->time;
     float offset = (side > 0) ? 0.7f : 0.0f;
@@ -69,12 +74,22 @@ static void DrawArm(const Hands *h, Texture2D tex, float side, Color tint)
     float angle = sinf(t*1.3f + offset)*0.8f + h->sway.x*0.15f;
 
     DrawTexturePro(tex, src, dst, origin, angle, tint);
+
+    if (held.id == 0) return;
+    // точка кулака двигается и вращается вместе с рукой
+    // (чтобы пальцы были ПОВЕРХ предмета, перенеси этот блок выше отрисовки руки)
+    Vector2 local = { HELD_X*w - origin.x, HELD_Y*HAND_HEIGHT - origin.y };
+    Vector2 p = Vector2Rotate(local, angle*DEG2RAD);
+    float k = HELD_SIZE/(held.width > held.height ? held.width : held.height);
+    Rectangle hsrc = { 0, 0, (float)held.width, (float)held.height };
+    Rectangle hdst = { dst.x + p.x, dst.y + p.y, held.width*k, held.height*k };
+    DrawTexturePro(held, hsrc, hdst, Vector2{ hdst.width/2, hdst.height/2 }, angle, tint);
 }
 
-static void DrawArms(const Hands *h, Color tint)
+static void DrawArms(const Hands *h, Color tint, Texture2D held)
 {
-    DrawArm(h, h->left,  -1.0f, tint);
-    DrawArm(h, h->right,  1.0f, tint);
+    DrawArm(h, h->left,  -1.0f, tint, held);
+    DrawArm(h, h->right,  1.0f, tint, Texture2D{});
 }
 
 static void UnloadHands(Hands *h)

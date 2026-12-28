@@ -3,6 +3,7 @@
 #include "player.h"
 #include "editor.h"
 #include "lights.h"
+#include "inventory.h"
 
 int main()
 {
@@ -55,6 +56,13 @@ int main()
     LoadLights(&lights);
     ground.materials[0].shader = lights.lit;
 
+    static Inventory inv = {};
+    LoadInventory(&inv);
+    // тестовые предметы на полу
+    SpawnDrop(&inv, ITEM_STONE, 5, Vector3{ -1.0f, 1.5f, 3.5f }, Vector3{});
+    SpawnDrop(&inv, ITEM_APPLE, 3, Vector3{  0.0f, 2.0f, 3.0f }, Vector3{});
+    SpawnDrop(&inv, ITEM_TEST, 1, Vector3{  1.0f, 2.5f, 3.5f }, Vector3{});
+
     while (!WindowShouldClose())
     {
         // полноэкранный режим по F11 (или Alt+Enter)
@@ -62,7 +70,7 @@ int main()
             (IsKeyDown(KEY_LEFT_ALT) && IsKeyPressed(KEY_ENTER)))
             ToggleFullscreen();
 
-        if (IsKeyPressed(KEY_TAB))
+        if (IsKeyPressed(KEY_TAB) && !inv.open)
         {
             building = !building;
             if (building)
@@ -91,21 +99,33 @@ int main()
         }
         else
         {
-            Vector2 mouse = GetMouseDelta();
-            bool moving = IsKeyDown(KEY_W) || IsKeyDown(KEY_A) ||
-                          IsKeyDown(KEY_S) || IsKeyDown(KEY_D);
+            Vector2 mouse = {};
+            bool moving = false;
+            Vector3 wish = {};
 
-            Vector3 before = cam.position;
-            UpdateCamera(&cam, CAMERA_FIRST_PERSON);
-            // у UpdateCamera своя скорость и не нормализованная диагональ,
-            // поэтому берём у неё только направление, а скорость задаёт UpdatePlayer
-            Vector3 delta = Vector3Subtract(cam.position, before);
-            Vector3 wish = Vector3Normalize(Vector3{ delta.x, 0.0f, delta.z });
+            if (!inv.open)
+            {
+                mouse = GetMouseDelta();
+                moving = IsKeyDown(KEY_W) || IsKeyDown(KEY_A) ||
+                         IsKeyDown(KEY_S) || IsKeyDown(KEY_D);
+
+                Vector3 before = cam.position;
+                UpdateCamera(&cam, CAMERA_FIRST_PERSON);
+                cam.up = Vector3{ 0.0f, 1.0f, 0.0f };   // иначе Q/E наклоняют камеру
+                // у UpdateCamera своя скорость и не нормализованная диагональ,
+                // поэтому берём у неё только направление, а скорость задаёт UpdatePlayer
+                Vector3 delta = Vector3Subtract(cam.position, before);
+                wish = Vector3Normalize(Vector3{ delta.x, 0.0f, delta.z });
+            }
             UpdatePlayer(&player, wish, editor.blocks, editor.count);
 
             Vector3 eye = Vector3Add(player.feet, Vector3{ 0.0f, EYE_HEIGHT, 0.0f });
             cam.target = Vector3Add(cam.target, Vector3Subtract(eye, cam.position));
             cam.position = eye;
+
+            Vector3 look = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
+            UpdateInventory(&inv, &player, look);
+            UpdateDrops(&inv, &player, editor.blocks, editor.count);
 
             UpdateHands(&hands, moving && player.onGround, mouse);
         }
@@ -121,10 +141,12 @@ int main()
                 for (int i = 0; i < editor.count; i++)
                     DrawBlock(&editor.blocks[i], editor.mats[editor.blocks[i].mat], WHITE);
                 EndShaderMode();
+                DrawDrops(&inv, view);
                 DrawLamps(&lights, view, building);
                 if (building) DrawEditorGizmo(&editor);
             EndMode3D();
-            if (!building) DrawArms(&hands, Color{ 140, 130, 210, 255 });
+            if (!building)
+                DrawArms(&hands, Color{ 140, 130, 210, 255 }, HeldTexture(&inv));
         EndTextureMode();
 
         BeginDrawing();
@@ -136,12 +158,17 @@ int main()
                     Vector2{ 0, 0 }, 0.0f, WHITE);
             EndShaderMode();
             if (building) DrawEditorUI(&editor);
-            else DrawText("69/100", 20, GetScreenHeight() - 40, 30, RAYWHITE);
+            else
+            {
+                DrawText("69/100", 20, GetScreenHeight() - 40, 30, RAYWHITE);
+                DrawInventory(&inv);
+            }
         EndDrawing();
     }
 
     SaveLevel(&editor);
     SaveLamps(&lights);
+    UnloadInventory(&inv);
     UnloadLights(&lights);
     UnloadEditor(&editor);
     UnloadModel(ground);
