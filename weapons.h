@@ -2,6 +2,7 @@
 #define WEAPONS_H
 
 #include <math.h>
+#include <stdint.h>
 #include "raylib.h"
 #include "raymath.h"
 #include "block.h"
@@ -24,6 +25,26 @@
 #define GUN_SINK      40.0f    // насколько низ спрятан за краем экрана, чтобы не было видно обрез
 #define MUZZLE_X       0.07f   // где дуло на картинке (доли)
 #define MUZZLE_Y       0.07f
+
+// Цель для дроби (другой игрок в мультиплеере): вертикальный цилиндр.
+struct ShotTarget {
+    Vector3 feet;
+    float radius;
+    float height;
+    int tag;                // id игрока, в которого попали
+};
+
+// Результат выстрела: куда прилетела каждая дробинка (для сети и эффектов).
+struct ShotResult {
+    bool fired;
+    Vector3 origin;
+    Vector3 look;
+    Vector3 end[SG_PELLETS];    // точка попадания (или конец полёта)
+    uint8_t hit[SG_PELLETS];    // 1 — во что-то попали (мир или игрок)
+    int hitTag[SG_PELLETS];     // id игрока, если попали в него, иначе -1
+};
+
+#define SHOT_RANGE 48.0f
 
 struct Gun {
     int ammo = SG_AMMO;
@@ -59,15 +80,48 @@ static void StartReload(Gun *g)
     if (g->reload <= 0 && g->ammo < SG_AMMO) g->reload = SG_RELOAD;
 }
 
-static void FireShotgun(Gun *g, Player *p, Vector3 eye, Vector3 look,
-                        const Block *blocks, int count)
+// Пересечение луча с вертикальным цилиндром (игрок). -1 — не попали.
+static float RayCylinder(Vector3 o, Vector3 d, Vector3 feet, float radius, float height)
 {
+    float ox = o.x - feet.x, oz = o.z - feet.z;
+    float a = d.x*d.x + d.z*d.z;
+    if (a < 1e-8f)
+    {
+        if (ox*ox + oz*oz > radius*radius) return -1.0f;
+        if (d.y > 0 && o.y <= feet.y) return (feet.y - o.y)/d.y;
+        return -1.0f;
+    }
+    float b = 2.0f*(ox*d.x + oz*d.z);
+    float c = ox*ox + oz*oz - radius*radius;
+    float disc = b*b - 4.0f*a*c;
+    if (disc < 0) return -1.0f;
+    float sq = sqrtf(disc);
+    float t0 = (-b - sq)/(2.0f*a);
+    float t1 = (-b + sq)/(2.0f*a);
+    float ts[2] = { t0, t1 };
+    for (int k = 0; k < 2; k++)
+    {
+        float t = ts[k];
+        if (t <= 0.05f) continue;
+        float y = o.y + d.y*t;
+        if (y >= feet.y && y <= feet.y + height) return t;
+    }
+    return -1.0f;
+}
+
+static void FireShotgun(Gun *g, Player *p, Vector3 eye, Vector3 look,
+                        const Block *blocks, int count,
+                        const ShotTarget *targets = nullptr, int targetCount = 0,
+                        ShotResult *result = nullptr)
+{
+    if (result) *result = ShotResult{};
     if (g->cooldown > 0 || g->reload > 0) return;
     if (g->ammo <= 0) { StartReload(g); return; }
     g->ammo--;
     g->cooldown = SG_COOLDOWN;
     g->kick = 1.0f;
     g->flash = 0.07f;
+    if (result) { result->fired = true; result->origin = eye; result->look = look; }
 
     for (int i = 0; i < SG_PELLETS; i++)
     {
@@ -75,13 +129,39 @@ static void FireShotgun(Gun *g, Player *p, Vector3 eye, Vector3 look,
         dir.x += GetRandomValue(-100, 100)*0.01f*SG_SPREAD;
         dir.y += GetRandomValue(-100, 100)*0.01f*SG_SPREAD;
         dir.z += GetRandomValue(-100, 100)*0.01f*SG_SPREAD;
-        Ray ray = { eye, Vector3Normalize(dir) };
-        float d = RayWorld(ray, blocks, count);
-        if (d >= 100.0f) continue;
-        // тут потом урон по врагам
-        g->hits[g->nextHit] = Vector3Add(eye, Vector3Scale(ray.direction, d - 0.03f));
-        g->hitTime[g->nextHit] = 3.0f;
-        g->nextHit = (g->nextHit + 1)%MAX_HITS;
+        dir = Vector3Normalize(dir);
+        Ray ray = { eye, dir };
+        float worldD = RayWorld(ray, blocks, count);
+        float best = worldD >= 100.0f ? 100.0f : worldD;
+        bool hitSomething = worldD < 100.0f;
+        int tag = -1;
+
+        // дробь задевает других игроков (friendly fire)
+        for (int j = 0; j < targetCount; j++)
+        {
+            float t = RayCylinder(eye, dir, targets[j].feet, targets[j].radius, targets[j].height);
+            if (t > 0.05f && t <= SHOT_RANGE && t < best)
+            {
+                best = t;
+                tag = targets[j].tag;
+                hitSomething = true;
+            }
+        }
+
+        if (hitSomething)
+        {
+            // маркер попадания (оранжевый кубик)
+            Vector3 h = Vector3Add(eye, Vector3Scale(dir, tag >= 0 ? best : best - 0.03f));
+            g->hits[g->nextHit] = h;
+            g->hitTime[g->nextHit] = 3.0f;
+            g->nextHit = (g->nextHit + 1)%MAX_HITS;
+        }
+        if (result)
+        {
+            result->end[i] = Vector3Add(eye, Vector3Scale(dir, hitSomething ? best : SHOT_RANGE));
+            result->hit[i] = hitSomething ? 1 : 0;
+            result->hitTag[i] = tag;
+        }
     }
 
     // отдача: летим в сторону, противоположную выстрелу

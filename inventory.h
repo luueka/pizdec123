@@ -8,6 +8,7 @@
 #include "player.h"
 #include "items.h"
 #include "weapons.h"
+#include "ui.h"
 
 #define INV_COLS      5
 #define INV_ROWS      6
@@ -17,11 +18,15 @@
 #define PICKUP_DELAY  0.8f
 
 struct Stack { int id, count; };
-struct Drop  { int id, count; Vector3 pos, vel; float delay; };   // count == 0: пусто
+struct Drop  { int id, count; Vector3 pos, vel; float delay; int uid; };   // count == 0: пусто; uid — сетевой id (0 у локальных)
 
 struct Inventory {
     Stack slot[INV_SLOTS];
     Drop drops[MAX_DROPS];
+    // событие «игрок бросил предмет» для сетевого слоя (см. multiplayer.h)
+    bool netThrow;
+    int netThrowId, netThrowCount;
+    Vector3 netThrowPos, netThrowVel;
     Texture2D tex[ITEM_COUNT];
     Texture2D view[ITEM_COUNT];     // картинки в руках
     Gun gun;
@@ -54,11 +59,15 @@ static void LoadInventory(Inventory *inv)
     }
 
     // стандартный шрифт raylib не умеет кириллицу
-    int cp[95 + 256], n = 0;
+    int cp[95 + 256 + 8], n = 0;
     for (int c = 32; c < 127; c++) cp[n++] = c;
     for (int c = 0x400; c < 0x500; c++) cp[n++] = c;
+    // типографские знаки, которые встречаются в интерфейсе: – — • … № →
+    const int extra[] = { 0x2013, 0x2014, 0x2022, 0x2026, 0x2116, 0x2192 };
+    for (int i = 0; i < 6; i++) cp[n++] = extra[i];
     const char *path = FileExists("font.ttf") ? "font.ttf" : "C:/Windows/Fonts/consola.ttf";
-    inv->font = FileExists(path) ? LoadFontEx(path, 32, cp, n) : GetFontDefault();
+    // 96px — чтобы шрифт оставался чётким в 4K-UI (масштаб до 2x и выше)
+    inv->font = FileExists(path) ? LoadFontEx(path, 96, cp, n) : GetFontDefault();
 
     inv->cutout = LoadShaderFromMemory(nullptr,
         "#version 330\n"
@@ -96,12 +105,26 @@ static int AddItem(Inventory *inv, int id, int count)
     return count;
 }
 
+static int CountFit(const Inventory *inv, int id, int count)
+{
+    int max = ItemDefaults(id).maxStack;
+    int room = 0;
+    for (int pass = 0; pass < 2 && room < count; pass++)
+        for (int i = 0; i < INV_SLOTS && room < count; i++)
+        {
+            const Stack *s = &inv->slot[i];
+            if (pass == 0 ? (s->count == 0 || s->id != id) : s->count != 0) continue;
+            room += pass == 0 ? max - s->count : max;
+        }
+    return room < count ? room : count;
+}
+
 static bool SpawnDrop(Inventory *inv, int id, int count, Vector3 pos, Vector3 vel)
 {
     for (int i = 0; i < MAX_DROPS; i++)
         if (inv->drops[i].count == 0)
         {
-            inv->drops[i] = Drop{ id, count, pos, vel, PICKUP_DELAY };
+            inv->drops[i] = Drop{ id, count, pos, vel, PICKUP_DELAY, 0 };
             return true;
         }
     return false;
@@ -115,7 +138,15 @@ static void ThrowFromSlot(Inventory *inv, int i, int count, const Player *p,
     // спавн внутри тела игрока, чтобы предмет не появился в стене
     Vector3 pos = Vector3Add(p->feet, Vector3{ 0, EYE_HEIGHT - 0.3f, 0 });
     Vector3 vel = Vector3Add(Vector3Scale(look, speed), Vector3{ 0, 2.0f, 0 });
-    if (SpawnDrop(inv, s->id, count, pos, vel)) s->count -= count;
+    if (SpawnDrop(inv, s->id, count, pos, vel))
+    {
+        s->count -= count;
+        inv->netThrow = true;
+        inv->netThrowId = s->id;
+        inv->netThrowCount = count;
+        inv->netThrowPos = pos;
+        inv->netThrowVel = vel;
+    }
 }
 
 // Блок, внутри которого точка (с учётом радиуса), или nullptr
@@ -193,12 +224,27 @@ static void DrawDrops(const Inventory *inv, Camera3D cam)
 
 // ---------- интерфейс ----------
 
-static float UiScale() { return GetScreenHeight()/720.0f; }
+// Масштаб сетки инвентаря. Сетка 5x6 дополнительно вписывается в окно,
+// чтобы не обрезаться в окне 1280x720 на 4K-мониторе (на 2160p/2304p влезает и так).
+static float InvScale(const Inventory *inv)
+{
+    float s = UiScale();
+    float fit;
+    if (inv->open)
+        fit = fminf((GetScreenWidth() - 24.0f)/(76.0f*INV_COLS),
+                    (GetScreenHeight() - 24.0f)/(76.0f*INV_ROWS));
+    else
+        fit = fminf((GetScreenWidth() - 16.0f)/(48.0f*INV_COLS + 24.0f),
+                    GetScreenHeight()/(48.0f*INV_ROWS + 48.0f));
+    if (fit < s) s = fit;
+    return s;
+}
 
 static Rectangle InvSlot(const Inventory *inv, int i)
 {
-    float s = (inv->open ? 76.0f : 48.0f)*UiScale();
-    float x = 12.0f*UiScale(), y;
+    float ui = InvScale(inv);
+    float s = (inv->open ? 76.0f : 48.0f)*ui;
+    float x = 12.0f*ui, y;
     if (inv->open)
     {
         x = (GetScreenWidth() - s*INV_COLS)/2;
@@ -209,7 +255,7 @@ static Rectangle InvSlot(const Inventory *inv, int i)
         int last = 0;
         for (int k = 0; k < INV_SLOTS; k++)
             if (inv->slot[k].count || k == inv->selected) last = k;
-        y = GetScreenHeight() - 56.0f*UiScale() - s*(last/INV_COLS + 1);
+        y = GetScreenHeight() - 48.0f*ui - s*(last/INV_COLS + 1);
     }
     return Rectangle{ x + (i%INV_COLS)*s, y + (i/INV_COLS)*s, s, s };
 }
@@ -223,7 +269,9 @@ static int SlotAt(const Inventory *inv, Vector2 m)
 
 // Всё управление инвентарём. Вызывать только в режиме игры
 static void HandleInventory(Inventory *inv, Player *player, Stats *stats, Vector3 look,
-                            const Block *blocks, int count)
+                            const Block *blocks, int count,
+                            const ShotTarget *targets = nullptr, int targetCount = 0,
+                            ShotResult *shotOut = nullptr)
 {
     inv->useTime += GetFrameTime();
 
@@ -292,15 +340,17 @@ static void HandleInventory(Inventory *inv, Player *player, Stats *stats, Vector
     ItemUse u = { s->id, player, stats, Vector3Add(player->feet, Vector3{ 0, EYE_HEIGHT, 0 }), look };
     if (left) ItemLeftClick(u); else ItemRightClick(u);
     inv->useTime = 0;
-    if (u.shoot) FireShotgun(&inv->gun, player, u.eye, look, blocks, count);
+    if (u.shoot) FireShotgun(&inv->gun, player, u.eye, look, blocks, count, targets, targetCount, shotOut);
     if (u.throwSpeed > 0) ThrowFromSlot(inv, inv->selected, 1, player, look, u.throwSpeed);
     else if (u.consume) s->count--;
 }
 
 static void UpdateInventory(Inventory *inv, Player *player, Stats *stats, Vector3 look,
-                            const Block *blocks, int count)
+                            const Block *blocks, int count,
+                            const ShotTarget *targets = nullptr, int targetCount = 0,
+                            ShotResult *shotOut = nullptr)
 {
-    HandleInventory(inv, player, stats, look, blocks, count);
+    HandleInventory(inv, player, stats, look, blocks, count, targets, targetCount, shotOut);
 }
 
 // Картинка оружия в руках (id == 0, если у предмета её нет)
@@ -360,16 +410,16 @@ static void DrawInventory(const Inventory *inv)
     int over = SlotAt(inv, m);
     if (over < 0 || inv->slot[over].count == 0) return;
     Item it = ItemDefaults(inv->slot[over].id);
-    float ui = UiScale(), big = 26*ui, small = 20*ui;
+    float ui = InvScale(inv), big = 26*ui, small = 20*ui;
     Vector2 a = MeasureTextEx(inv->font, it.name, big, 1);
     Vector2 b = MeasureTextEx(inv->font, it.desc, small, 1);
-    Rectangle box = { m.x + 18, m.y + 18, fmaxf(a.x, b.x) + 20, a.y + b.y + 24 };
+    Rectangle box = { m.x + 18*ui, m.y + 18*ui, fmaxf(a.x, b.x) + 20*ui, a.y + b.y + 24*ui };
     box.x = fminf(box.x, GetScreenWidth() - box.width);
     box.y = fminf(box.y, GetScreenHeight() - box.height);
     DrawRectangleRec(box, Fade(BLACK, 0.9f));
     DrawRectangleLinesEx(box, 1, VIOLET);
-    DrawTextEx(inv->font, it.name, Vector2{ box.x + 10, box.y + 8 }, big, 1, YELLOW);
-    DrawTextEx(inv->font, it.desc, Vector2{ box.x + 10, box.y + a.y + 14 }, small, 1, RAYWHITE);
+    DrawTextEx(inv->font, it.name, Vector2{ box.x + 10*ui, box.y + 8*ui }, big, 1, YELLOW);
+    DrawTextEx(inv->font, it.desc, Vector2{ box.x + 10*ui, box.y + a.y + 14*ui }, small, 1, RAYWHITE);
 }
 
 #endif

@@ -8,6 +8,7 @@
 #include "raymath.h"
 #include "rlgl.h"
 #include "lights.h"
+#include "ui.h"
 
 #define MAX_PTEX      16
 #define MAX_EMITTERS  64
@@ -228,12 +229,14 @@ static void DrawEmitters(const Particles *p, Camera3D cam, bool building)
 
 static void DrawEmitterUI(const Particles *p, Font font)
 {
-    DrawTextEx(font, "P партикл  V анимация  F картинка  -/= размер", Vector2{ 20, 152 }, 20, 1, RAYWHITE);
+    float s = UiScale();
+    DrawTextEx(font, "P партикл  V анимация  F картинка  -/= размер",
+               Vector2{ 20*s, 200*s }, 16*s, 1, RAYWHITE);
     if (p->selected < 0) return;
     const Emitter *e = &p->list[p->selected];
     DrawTextEx(font, TextFormat("Анимация: %s   Картинка: %s   Размер: %.2f",
                                 ANIM_NAMES[e->anim], e->tex, e->size),
-               Vector2{ 20, 176 }, 20, 1, SKYBLUE);
+               Vector2{ 20*s, 224*s }, 16*s, 1, SKYBLUE);
 }
 
 // дым из ствола, рисуется поверх оружия в координатах 640x360

@@ -1,4 +1,5 @@
 #include "raylib.h"
+#include "ui.h"
 #include "hands.h"
 #include "player.h"
 #include "editor.h"
@@ -140,12 +141,21 @@ int main()
             Vector3 look = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
             if (!mp.menuOpen)       // клики по меню сети не должны стрелять/использовать предметы
             {
-                UpdateInventory(&inv, &player, &stats, look, editor.blocks, editor.count);
+                // другие игроки как цели для дроби (friendly fire)
+                ShotTarget targets[MP_MAX_PLAYERS];
+                int targetCount = MpCollectTargets(&mp, targets, MP_MAX_PLAYERS);
+                ShotResult shot = {};
+                UpdateInventory(&inv, &player, &stats, look, editor.blocks, editor.count,
+                                targets, targetCount, &shot);
+                if (shot.fired) MpLocalShotFired(&mp, &shot);
+                if (inv.netThrow) MpLocalThrow(&mp, &inv);
                 bool holding = ViewTexture(&inv).id != 0;
                 UpdateGun(&inv.gun, &player, holding, editor.blocks, editor.count);
             }
             UpdateStats(&stats, GetFrameTime());
-            UpdateDrops(&inv, &player, editor.blocks, editor.count);
+            // у подключённого клиента предметы на земле ведёт хост (снапшоты + запросы подбора)
+            if (!(mp.mode == MP_CLIENT && mp.connected))
+                UpdateDrops(&inv, &player, editor.blocks, editor.count);
 
             UpdateHands(&hands, moving && player.onGround, mouse);
         }
@@ -154,7 +164,7 @@ int main()
         ApplyLights(&lights, view.position);
 
         Vector3 netLook = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
-        UpdateMultiplayer(&mp, player.feet, atan2f(netLook.x, netLook.z)*RAD2DEG);
+        UpdateMultiplayer(&mp, &player, &stats, &inv, atan2f(netLook.x, netLook.z)*RAD2DEG);
 
         BeginTextureMode(rt);
             ClearBackground(Color{ 15, 12, 50, 255 });
@@ -166,8 +176,9 @@ int main()
                 EndShaderMode();
                 DrawDrops(&inv, view);
                 BeginShaderMode(inv.cutout);
-                DrawNetPlayers(&mp, view, playerTex);
+                DrawNetPlayers(&mp, view, &inv, playerTex);
                 EndShaderMode();
+                DrawNetShots(&mp);
                 DrawHits(&inv.gun);
                 DrawLamps(&lights, view, building);
                 DrawEmitters(&particles, view, building);
@@ -202,15 +213,27 @@ int main()
             }
             else
             {
-                int y = GetScreenHeight() - 40;
-                DrawRectangle(20, y - 6, 200, 4, Fade(BLACK, 0.6f));
-                DrawRectangle(20, y - 6, (int)(200*stats.hp/stats.maxHp), 4, ORANGE);
-                DrawText(TextFormat("%d/%d", (int)stats.hp, (int)stats.maxHp), 20, y, 30, RAYWHITE);
-                DrawText(TextFormat("+%g", stats.regen), 160, y, 30, GREEN);
+                // HUD масштабируется тем же UiScale (от монитора), что и остальной интерфейс
+                float ui = UiScale();
+                float hudFs = 30.0f*ui;
+                float y = (float)GetScreenHeight() - 40.0f*ui;
+                float bx = 20.0f*ui, bw = 200.0f*ui, bh = 4.0f*ui;
+                DrawRectangle((int)bx, (int)(y - 6.0f*ui), (int)bw, (int)bh, Fade(BLACK, 0.6f));
+                DrawRectangle((int)bx, (int)(y - 6.0f*ui),
+                              (int)(bw*Clamp(stats.hp/stats.maxHp, 0.0f, 1.0f)), (int)bh, ORANGE);
+                const char *hpText = TextFormat("%d/%d", (int)stats.hp, (int)stats.maxHp);
+                DrawTextEx(inv.font, hpText, Vector2{ bx, y }, hudFs, 1, RAYWHITE);
+                float hpW = MeasureTextEx(inv.font, hpText, hudFs, 1).x;
+                DrawTextEx(inv.font, TextFormat("+%g", stats.regen),
+                           Vector2{ bx + hpW + 14.0f*ui, y }, hudFs, 1, GREEN);
                 if (ViewTexture(&inv).id != 0)
-                    DrawText(inv.gun.reload > 0 ? "RELOAD" : TextFormat("%d/%d", inv.gun.ammo, SG_AMMO),
-                             GetScreenWidth() - 160, y, 30, RAYWHITE);
+                {
+                    const char *ammo = inv.gun.reload > 0 ? "RELOAD" : TextFormat("%d/%d", inv.gun.ammo, SG_AMMO);
+                    float aw = MeasureTextEx(inv.font, ammo, hudFs, 1).x;
+                    DrawTextEx(inv.font, ammo, Vector2{ GetScreenWidth() - 20.0f*ui - aw, y }, hudFs, 1, RAYWHITE);
+                }
                 DrawInventory(&inv);
+                DrawNetPlayerTags(&mp, view, inv.font);
                 DrawMultiplayerHud(&mp, inv.font);
             }
             DrawMultiplayerMenu(&mp, inv.font);
