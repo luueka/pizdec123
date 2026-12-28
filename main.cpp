@@ -5,6 +5,7 @@
 #include "lights.h"
 #include "inventory.h"
 #include "particles.h"
+#include "multiplayer.h"
 
 int main()
 {
@@ -48,6 +49,10 @@ int main()
     player.feet = Vector3{ 0.0f, 0.0f, 6.0f };
     player.onGround = true;
 
+    // мультиплеер: сеть через purr (см. multiplayer.h / purr_bridge.c)
+    static Multiplayer mp = {};
+    Texture2D playerTex = FileExists("player.png") ? LoadTexture("player.png") : Texture2D{};
+
     static Editor editor = {};
     LoadMaterials(&editor);
     LoadLevel(&editor);
@@ -75,7 +80,9 @@ int main()
             (IsKeyDown(KEY_LEFT_ALT) && IsKeyPressed(KEY_ENTER)))
             ToggleFullscreen();
 
-        if (IsKeyPressed(KEY_TAB) && !inv.open)
+        UpdateMultiplayerUI(&mp, !building);
+
+        if (IsKeyPressed(KEY_TAB) && !inv.open && !mp.menuOpen)
         {
             building = !building;
             if (building)
@@ -110,7 +117,7 @@ int main()
             bool moving = false;
             Vector3 wish = {};
 
-            if (!inv.open)
+            if (!inv.open && !mp.menuOpen)
             {
                 mouse = GetMouseDelta();
                 moving = IsKeyDown(KEY_W) || IsKeyDown(KEY_A) ||
@@ -131,9 +138,12 @@ int main()
             cam.position = eye;
 
             Vector3 look = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
-            UpdateInventory(&inv, &player, &stats, look, editor.blocks, editor.count);
-            bool holding = ViewTexture(&inv).id != 0;
-            UpdateGun(&inv.gun, &player, holding, editor.blocks, editor.count);
+            if (!mp.menuOpen)       // клики по меню сети не должны стрелять/использовать предметы
+            {
+                UpdateInventory(&inv, &player, &stats, look, editor.blocks, editor.count);
+                bool holding = ViewTexture(&inv).id != 0;
+                UpdateGun(&inv.gun, &player, holding, editor.blocks, editor.count);
+            }
             UpdateStats(&stats, GetFrameTime());
             UpdateDrops(&inv, &player, editor.blocks, editor.count);
 
@@ -142,6 +152,9 @@ int main()
 
         Camera3D view = building ? editor.cam : cam;
         ApplyLights(&lights, view.position);
+
+        Vector3 netLook = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
+        UpdateMultiplayer(&mp, player.feet, atan2f(netLook.x, netLook.z)*RAD2DEG);
 
         BeginTextureMode(rt);
             ClearBackground(Color{ 15, 12, 50, 255 });
@@ -152,6 +165,9 @@ int main()
                     DrawBlock(&editor.blocks[i], editor.mats[editor.blocks[i].mat], WHITE);
                 EndShaderMode();
                 DrawDrops(&inv, view);
+                BeginShaderMode(inv.cutout);
+                DrawNetPlayers(&mp, view, playerTex);
+                EndShaderMode();
                 DrawHits(&inv.gun);
                 DrawLamps(&lights, view, building);
                 DrawEmitters(&particles, view, building);
@@ -195,10 +211,14 @@ int main()
                     DrawText(inv.gun.reload > 0 ? "RELOAD" : TextFormat("%d/%d", inv.gun.ammo, SG_AMMO),
                              GetScreenWidth() - 160, y, 30, RAYWHITE);
                 DrawInventory(&inv);
+                DrawMultiplayerHud(&mp, inv.font);
             }
+            DrawMultiplayerMenu(&mp, inv.font);
         EndDrawing();
     }
 
+    purr_mp_close();
+    if (playerTex.id != 0) UnloadTexture(playerTex);
     SaveLevel(&editor);
     SaveLamps(&lights);
     SaveParticles(&particles);

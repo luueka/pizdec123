@@ -1,0 +1,40 @@
+# ==== Сборка и локальные артефакты ====
+*.exe
+*.o
+*.obj
+*.dll
+*.a
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.log
+
+# ==== Локальный фреймворк purr (ставится отдельно, не публикуется) ====
+purr-windows-x64/
+
+# ==== Системные файлы Windows / macOS / Linux ====
+Thumbs.db
+ehthumbs.db
+desktop.ini
+Desktop.ini
+$RECYCLE.BIN/
+.Spotlight-V100/
+.Trashes/
+.DS_Store
+._*
+
+# ==== Настройки редакторов и IDE (локальные) ====
+.vscode/
+.idea/
+*.suo
+*.user
+*.sln.docstates
+*.swp
+*~
+
+# ==== Личные/непубличные медиафайлы ====
+*.mp4
+*.mov
+*.avi
+*.mkv
