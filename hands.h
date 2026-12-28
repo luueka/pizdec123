@@ -86,10 +86,10 @@ static void DrawArm(const Hands *h, Texture2D tex, float side, Color tint, Textu
     DrawTexturePro(held, hsrc, hdst, Vector2{ hdst.width/2, hdst.height/2 }, angle, tint);
 }
 
-static void DrawArms(const Hands *h, Color tint, Texture2D held)
+static void DrawArms(const Hands *h, Color tint, Texture2D held, bool rightArm)
 {
     DrawArm(h, h->left,  -1.0f, tint, held);
-    DrawArm(h, h->right,  1.0f, tint, Texture2D{});
+    if (rightArm) DrawArm(h, h->right,  1.0f, tint, Texture2D{});
 }
 
 static void UnloadHands(Hands *h)

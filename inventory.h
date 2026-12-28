@@ -7,6 +7,7 @@
 #include "block.h"
 #include "player.h"
 #include "items.h"
+#include "weapons.h"
 
 #define INV_COLS      5
 #define INV_ROWS      6
@@ -22,6 +23,8 @@ struct Inventory {
     Stack slot[INV_SLOTS];
     Drop drops[MAX_DROPS];
     Texture2D tex[ITEM_COUNT];
+    Texture2D view[ITEM_COUNT];     // картинки в руках
+    Gun gun;
     Font font;
     Shader cutout;          // не рисует прозрачные пиксели у биллбордов
     int selected;
@@ -43,6 +46,11 @@ static void LoadInventory(Inventory *inv)
             UnloadImage(img);
         }
         SetTextureFilter(inv->tex[id], TEXTURE_FILTER_POINT);
+        if (FileExists(it.viewModel))
+        {
+            inv->view[id] = LoadTexture(it.viewModel);
+            SetTextureFilter(inv->view[id], TEXTURE_FILTER_POINT);
+        }
     }
 
     // стандартный шрифт raylib не умеет кириллицу
@@ -65,7 +73,7 @@ static void LoadInventory(Inventory *inv)
 
 static void UnloadInventory(Inventory *inv)
 {
-    for (int id = 1; id < ITEM_COUNT; id++) UnloadTexture(inv->tex[id]);
+    for (int id = 1; id < ITEM_COUNT; id++) { UnloadTexture(inv->tex[id]); UnloadTexture(inv->view[id]); }
     if (inv->font.texture.id != GetFontDefault().texture.id) UnloadFont(inv->font);
     UnloadShader(inv->cutout);
 }
@@ -214,7 +222,8 @@ static int SlotAt(const Inventory *inv, Vector2 m)
 }
 
 // Всё управление инвентарём. Вызывать только в режиме игры
-static void UpdateInventory(Inventory *inv, Player *player, Vector3 look)
+static void HandleInventory(Inventory *inv, Player *player, Stats *stats, Vector3 look,
+                            const Block *blocks, int count)
 {
     inv->useTime += GetFrameTime();
 
@@ -280,18 +289,32 @@ static void UpdateInventory(Inventory *inv, Player *player, Vector3 look)
     bool right = IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
     if (!left && !right) return;
 
-    ItemUse u = { s->id, player, Vector3Add(player->feet, Vector3{ 0, EYE_HEIGHT, 0 }), look };
+    ItemUse u = { s->id, player, stats, Vector3Add(player->feet, Vector3{ 0, EYE_HEIGHT, 0 }), look };
     if (left) ItemLeftClick(u); else ItemRightClick(u);
     inv->useTime = 0;
+    if (u.shoot) FireShotgun(&inv->gun, player, u.eye, look, blocks, count);
     if (u.throwSpeed > 0) ThrowFromSlot(inv, inv->selected, 1, player, look, u.throwSpeed);
     else if (u.consume) s->count--;
+}
+
+static void UpdateInventory(Inventory *inv, Player *player, Stats *stats, Vector3 look,
+                            const Block *blocks, int count)
+{
+    HandleInventory(inv, player, stats, look, blocks, count);
+}
+
+// Картинка оружия в руках (id == 0, если у предмета её нет)
+static Texture2D ViewTexture(const Inventory *inv)
+{
+    Stack s = inv->slot[inv->selected];
+    return s.count ? inv->view[s.id] : Texture2D{};
 }
 
 // Текстура предмета в руке (пустая, если слот пуст)
 static Texture2D HeldTexture(const Inventory *inv)
 {
     Stack s = inv->slot[inv->selected];
-    return s.count ? inv->tex[s.id] : Texture2D{};
+    return s.count && !inv->view[s.id].id ? inv->tex[s.id] : Texture2D{};
 }
 
 static void DrawStack(const Inventory *inv, Stack s, Rectangle r)

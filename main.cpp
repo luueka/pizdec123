@@ -4,6 +4,7 @@
 #include "editor.h"
 #include "lights.h"
 #include "inventory.h"
+#include "particles.h"
 
 int main()
 {
@@ -56,12 +57,16 @@ int main()
     LoadLights(&lights);
     ground.materials[0].shader = lights.lit;
 
-    static Inventory inv = {};
+    static Stats stats;
+    static Inventory inv;
     LoadInventory(&inv);
+    static Particles particles;
+    LoadParticles(&particles);
     // тестовые предметы на полу
+    SpawnDrop(&inv, ITEM_SHOTGUN, 1, Vector3{ 0.0f, 1.5f, 4.0f }, Vector3{});
     SpawnDrop(&inv, ITEM_STONE, 5, Vector3{ -1.0f, 1.5f, 3.5f }, Vector3{});
     SpawnDrop(&inv, ITEM_APPLE, 3, Vector3{  0.0f, 2.0f, 3.0f }, Vector3{});
-    SpawnDrop(&inv, ITEM_TEST, 1, Vector3{  1.0f, 2.5f, 3.5f }, Vector3{});
+    SpawnDrop(&inv, ITEM_STICK, 1, Vector3{  1.0f, 2.5f, 3.5f }, Vector3{});
 
     while (!WindowShouldClose())
     {
@@ -83,6 +88,7 @@ int main()
             {
                 SaveLevel(&editor);
                 SaveLamps(&lights);
+                SaveParticles(&particles);
                 DisableCursor();
                 while (TouchesAny(player.feet, editor.blocks, editor.count))
                     player.feet.y += 0.5f;
@@ -95,6 +101,7 @@ int main()
         if (building)
         {
             UpdateLamps(&lights, &editor);
+            UpdateEmitters(&particles, &editor, &lights);
             UpdateEditor(&editor);
         }
         else
@@ -124,7 +131,10 @@ int main()
             cam.position = eye;
 
             Vector3 look = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
-            UpdateInventory(&inv, &player, look);
+            UpdateInventory(&inv, &player, &stats, look, editor.blocks, editor.count);
+            bool holding = ViewTexture(&inv).id != 0;
+            UpdateGun(&inv.gun, &player, holding, editor.blocks, editor.count);
+            UpdateStats(&stats, GetFrameTime());
             UpdateDrops(&inv, &player, editor.blocks, editor.count);
 
             UpdateHands(&hands, moving && player.onGround, mouse);
@@ -142,11 +152,23 @@ int main()
                     DrawBlock(&editor.blocks[i], editor.mats[editor.blocks[i].mat], WHITE);
                 EndShaderMode();
                 DrawDrops(&inv, view);
+                DrawHits(&inv.gun);
                 DrawLamps(&lights, view, building);
+                DrawEmitters(&particles, view, building);
                 if (building) DrawEditorGizmo(&editor);
             EndMode3D();
             if (!building)
-                DrawArms(&hands, Color{ 140, 130, 210, 255 }, HeldTexture(&inv));
+            {
+                Color tint = { 140, 130, 210, 255 };
+                Texture2D gunTex = ViewTexture(&inv);
+                if (gunTex.id != 0)     // оружие целиком вместо рук
+                {
+                    DrawGunView(&inv.gun, &hands, gunTex, tint);
+                    GunSmoke(&particles, inv.gun.muzzle, inv.gun.smoke > 0);
+                    DrawCircle(gameW/2, gameH/2, 1.5f, RAYWHITE);
+                }
+                else DrawArms(&hands, tint, HeldTexture(&inv), true);
+            }
         EndTextureMode();
 
         BeginDrawing();
@@ -157,10 +179,21 @@ int main()
                     Rectangle{ 0, 0, (float)GetScreenWidth(), (float)GetScreenHeight() },
                     Vector2{ 0, 0 }, 0.0f, WHITE);
             EndShaderMode();
-            if (building) DrawEditorUI(&editor);
+            if (building)
+            {
+                DrawEditorUI(&editor);
+                DrawEmitterUI(&particles, inv.font);
+            }
             else
             {
-                DrawText("69/100", 20, GetScreenHeight() - 40, 30, RAYWHITE);
+                int y = GetScreenHeight() - 40;
+                DrawRectangle(20, y - 6, 200, 4, Fade(BLACK, 0.6f));
+                DrawRectangle(20, y - 6, (int)(200*stats.hp/stats.maxHp), 4, ORANGE);
+                DrawText(TextFormat("%d/%d", (int)stats.hp, (int)stats.maxHp), 20, y, 30, RAYWHITE);
+                DrawText(TextFormat("+%g", stats.regen), 160, y, 30, GREEN);
+                if (ViewTexture(&inv).id != 0)
+                    DrawText(inv.gun.reload > 0 ? "RELOAD" : TextFormat("%d/%d", inv.gun.ammo, SG_AMMO),
+                             GetScreenWidth() - 160, y, 30, RAYWHITE);
                 DrawInventory(&inv);
             }
         EndDrawing();
@@ -168,6 +201,8 @@ int main()
 
     SaveLevel(&editor);
     SaveLamps(&lights);
+    SaveParticles(&particles);
+    UnloadParticles(&particles);
     UnloadInventory(&inv);
     UnloadLights(&lights);
     UnloadEditor(&editor);
