@@ -168,7 +168,7 @@ static void UpdateLamps(Lights *l, Editor *e)
 {
     e->skipClick = false;
     Vector2 mouse = GetMousePosition();
-    Ray ray = GetMouseRay(mouse, e->cam);
+    Ray ray = GetScreenToWorldRay(mouse, e->cam);
     bool looking = IsMouseButtonDown(MOUSE_BUTTON_RIGHT);
 
     if (IsKeyPressed(KEY_L) && l->count < MAX_LAMPS)

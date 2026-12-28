@@ -502,7 +502,7 @@ static void UpdateEditor(Editor *e)
     UpdateCameraPro(&e->cam, move, rot, 0.0f);
 
     Vector2 mouse = GetMousePosition();
-    Ray ray = GetMouseRay(mouse, e->cam);
+    Ray ray = GetScreenToWorldRay(mouse, e->cam);
     bool click = IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !looking;
 
     if (IsKeyPressed(KEY_R)) { e->tool = (e->tool + 1)%3; e->drag = -1; }

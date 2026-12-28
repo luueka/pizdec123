@@ -8,8 +8,9 @@ int main()
 {
     const int gameW = 640, gameH = 360;
 
+    // вертикальная синхронизация вместо жёсткого лимита кадров
+    SetConfigFlags(FLAG_VSYNC_HINT);
     InitWindow(1280, 720, "retro");
-    SetTargetFPS(60);
     DisableCursor();
 
     RenderTexture2D rt = LoadRenderTexture(gameW, gameH);
@@ -56,6 +57,11 @@ int main()
 
     while (!WindowShouldClose())
     {
+        // полноэкранный режим по F11 (или Alt+Enter)
+        if (IsKeyPressed(KEY_F11) ||
+            (IsKeyDown(KEY_LEFT_ALT) && IsKeyPressed(KEY_ENTER)))
+            ToggleFullscreen();
+
         if (IsKeyPressed(KEY_TAB))
         {
             building = !building;
@@ -91,8 +97,11 @@ int main()
 
             Vector3 before = cam.position;
             UpdateCamera(&cam, CAMERA_FIRST_PERSON);
-            UpdatePlayer(&player, Vector3Subtract(cam.position, before),
-                         editor.blocks, editor.count);
+            // у UpdateCamera своя скорость и не нормализованная диагональ,
+            // поэтому берём у неё только направление, а скорость задаёт UpdatePlayer
+            Vector3 delta = Vector3Subtract(cam.position, before);
+            Vector3 wish = Vector3Normalize(Vector3{ delta.x, 0.0f, delta.z });
+            UpdatePlayer(&player, wish, editor.blocks, editor.count);
 
             Vector3 eye = Vector3Add(player.feet, Vector3{ 0.0f, EYE_HEIGHT, 0.0f });
             cam.target = Vector3Add(cam.target, Vector3Subtract(eye, cam.position));
