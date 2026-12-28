@@ -40,7 +40,7 @@ static const char *LIT_FS =
     "uniform int lampCount; uniform vec3 camPos;\n"
     "out vec4 finalColor;\n"
     "void main(){\n"
-    "  vec3 base=(texture(texture0,uv)*col*colDiffuse).rgb;\n"
+    "  vec4 tx=texture(texture0,uv)*col*colDiffuse; if(tx.a<0.5) discard; vec3 base=tx.rgb;\n"
     "  vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));\n"
     "  vec3 light=vec3(0.28,0.26,0.55);\n"
     "  for(int i=0;i<lampCount;i++){\n"

@@ -1,4 +1,4 @@
-#include "raylib.h"
+﻿#include "raylib.h"
 #include "ui.h"
 #include "hands.h"
 #include "player.h"
@@ -166,7 +166,7 @@ int main()
         Vector3 netLook = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
         UpdateMultiplayer(&mp, &player, &stats, &inv, atan2f(netLook.x, netLook.z)*RAD2DEG);
 
-        BeginTextureMode(rt);
+        UpdateGifs(); BeginTextureMode(rt);
             ClearBackground(Color{ 15, 12, 50, 255 });
             BeginMode3D(view);
                 DrawModel(ground, Vector3{ 0, 0, 0 }, 1.0f, WHITE);

@@ -7,7 +7,7 @@
 #include <filesystem>
 #include "rlgl.h"
 #include "block.h"
-#include "ui.h"
+#include "gifs.h"
 
 #define MAX_BLOCKS  512
 #define MAX_MATS     16
@@ -44,9 +44,10 @@ static float Snap(float v) { return roundf(v/SNAP)*SNAP; }
 static void AddMaterial(Editor *e, const char *path)
 {
     if (e->matCount >= MAX_MATS || !FileExists(path)) return;
-    Texture2D t = LoadTexture(path);
+    bool gif = IsFileExtension(path, ".gif");
+    Texture2D t = gif ? LoadGif(path) : LoadTexture(path);
     if (t.id == 0) return;
-    GenTextureMipmaps(&t);
+    if (!gif) GenTextureMipmaps(&t);   // мипмапы не обновлялись бы вместе с кадрами
     SetTextureFilter(t, TEXTURE_FILTER_POINT);
     SetTextureWrap(t, TEXTURE_WRAP_REPEAT);
     snprintf(e->names[e->matCount], 256, "%s", path);
@@ -61,7 +62,7 @@ static void LoadMaterials(Editor *e)
     {
         FilePathList list = LoadDirectoryFiles("materials");
         for (unsigned int i = 0; i < list.count; i++)
-            if (IsFileExtension(list.paths[i], ".png")) AddMaterial(e, list.paths[i]);
+            if (IsFileExtension(list.paths[i], ".png;.gif")) AddMaterial(e, list.paths[i]);
         UnloadDirectoryFiles(list);
     }
     if (e->matCount == 0)
@@ -334,26 +335,15 @@ static bool RingParam(Vector3 c, Ray ray, float *angle, float *radius)
     return true;
 }
 
-// Слоты материалов: внизу слева, при нехватке ширины переносятся на ряд выше.
 static Rectangle Slot(int i)
 {
-    float s = UiScale(), sz = SLOT*s, step = sz + 8.0f*s, margin = 20.0f*s;
-    float sw = (float)GetScreenWidth();
-    int cols = (int)((sw - margin*2 + 8.0f*s)/step);
-    if (cols < 1) cols = 1;
-    int row = i/cols, col = i%cols;
-    return Rectangle{ margin + col*step, (float)GetScreenHeight() - margin - sz - row*step,
-                      sz, sz };
+    return Rectangle{ 20.0f + i*(SLOT + 8), (float)GetScreenHeight() - SLOT - 20,
+                      SLOT, SLOT };
 }
 
-// Слот структуры; false — если список уже не помещается в окно.
-static bool StructSlot(int i, Rectangle *out)
+static Rectangle StructSlot(int i)
 {
-    float s = UiScale();
-    float y = 140.0f*s + i*30.0f*s;
-    if (y + 26.0f*s > (float)GetScreenHeight() - 20.0f*s) return false;
-    *out = Rectangle{ (float)GetScreenWidth() - 180.0f*s, y, 160.0f*s, 26.0f*s };
-    return true;
+    return Rectangle{ (float)GetScreenWidth() - 180, 140.0f + i*30, 160, 26 };
 }
 
 static bool OverUI(const Editor *e, Vector2 m)
@@ -361,10 +351,7 @@ static bool OverUI(const Editor *e, Vector2 m)
     for (int i = 0; i < e->matCount; i++)
         if (CheckCollisionPointRec(m, Slot(i))) return true;
     for (int i = 0; i < e->structCount; i++)
-    {
-        Rectangle r;
-        if (StructSlot(i, &r) && CheckCollisionPointRec(m, r)) return true;
-    }
+        if (CheckCollisionPointRec(m, StructSlot(i))) return true;
     return false;
 }
 
@@ -542,10 +529,7 @@ static void UpdateEditor(Editor *e)
     if (ctrl && IsKeyPressed(KEY_U)) GroupSelected(e, 0);
     if (!ctrl && IsKeyPressed(KEY_G)) SaveStructure(e);
     for (int i = 0; i < e->structCount; i++)
-    {
-        Rectangle r;
-        if (click && StructSlot(i, &r) && CheckCollisionPointRec(mouse, r)) e->curStruct = i;
-    }
+        if (click && CheckCollisionPointRec(mouse, StructSlot(i))) e->curStruct = i;
     if (IsKeyPressed(KEY_B) && e->structCount > 0)
     {
         AppendBlocks(e, e->structs[e->curStruct], GroundPoint(ray), true);
@@ -664,29 +648,22 @@ static void DrawEditorGizmo(const Editor *e)
 
 static void DrawEditorUI(const Editor *e)
 {
-    float s = UiScale();
     const char *tools[3] = { "BUILD: MOVE", "BUILD: SIZE", "BUILD: ROTATE" };
-    DrawText(tools[e->tool], (int)(20*s), (int)(14*s), (int)(30*s), YELLOW);
-    const char *hints[6] = {
-        "N new  R tool  Shift+click multi  Ctrl+A all",
-        "Ctrl+D copy  Del remove  Shift+drag snap",
-        "Ctrl+G group  Ctrl+U ungroup  G save structure",
-        "B place  T tile/stretch  [ ] tile size",
-        "RMB look  WASD/QE fly  1-9 material",
-        "L lamp  C color  -/= radius  Tab play",
-    };
-    for (int i = 0; i < 6; i++)
-        DrawText(hints[i], (int)(20*s), (int)((50 + i*20)*s), (int)(17*s), RAYWHITE);
-    DrawText(TextFormat("Selected: %d", SelectedCount(e)), (int)(20*s), (int)(174*s), (int)(19*s), SKYBLUE);
+    DrawText(tools[e->tool], 20, 20, 30, YELLOW);
+    DrawText("N new  R tool  Shift+click multi  Ctrl+A all  Ctrl+D copy  Del remove  Shift+drag snap",
+             20, 56, 18, RAYWHITE);
+    DrawText("Ctrl+G group  Ctrl+U ungroup  G save structure  B place  T tile/stretch  [ ] tile size", 20, 78, 18, RAYWHITE);
+    DrawText("RMB look  WASD/QE fly  1-9 material  L lamp  C color  -/= radius  Tab play",
+             20, 100, 18, RAYWHITE);
+    DrawText(TextFormat("Selected: %d", SelectedCount(e)), 20, 126, 20, SKYBLUE);
 
     if (e->structCount > 0)
-        DrawText("Structures", (int)(GetScreenWidth() - 180*s), (int)(112*s), (int)(19*s), RAYWHITE);
+        DrawText("Structures", GetScreenWidth() - 180, 114, 20, RAYWHITE);
     for (int i = 0; i < e->structCount; i++)
     {
-        Rectangle r;
-        if (!StructSlot(i, &r)) break;
+        Rectangle r = StructSlot(i);
         DrawRectangleRec(r, Fade(i == e->curStruct ? YELLOW : GRAY, 0.6f));
-        DrawText(GetFileNameWithoutExt(e->structs[i]), (int)(r.x + 8*s), (int)(r.y + 4*s), (int)(17*s), BLACK);
+        DrawText(GetFileNameWithoutExt(e->structs[i]), r.x + 8, r.y + 4, 18, BLACK);
     }
     for (int i = 0; i < e->matCount; i++)
     {
@@ -694,7 +671,7 @@ static void DrawEditorUI(const Editor *e)
         Rectangle r = Slot(i);
         DrawTexturePro(t, Rectangle{ 0, 0, (float)t.width, (float)t.height }, r,
                        Vector2{ 0, 0 }, 0.0f, WHITE);
-        DrawRectangleLinesEx(r, i == e->curMat ? 4.0f*s : 1.0f*s,
+        DrawRectangleLinesEx(r, i == e->curMat ? 4.0f : 1.0f,
                              i == e->curMat ? YELLOW : GRAY);
     }
 }
@@ -702,6 +679,7 @@ static void DrawEditorUI(const Editor *e)
 static void UnloadEditor(Editor *e)
 {
     for (int i = 0; i < e->matCount; i++) UnloadTexture(e->mats[i]);
+    UnloadGifs();
 }
 
 #endif

@@ -8,7 +8,6 @@
 #include "raymath.h"
 #include "rlgl.h"
 #include "lights.h"
-#include "ui.h"
 
 #define MAX_PTEX      16
 #define MAX_EMITTERS  64
@@ -48,14 +47,21 @@ static void LoadParticles(Particles *p)
         FilePathList files = LoadDirectoryFiles("particles");
         for (unsigned int i = 0; i < files.count && p->texCount < MAX_PTEX; i++)
         {
-            if (!IsFileExtension(files.paths[i], ".png")) continue;
-            Image img = LoadImage(files.paths[i]);
-            if (!img.data) continue;
-            int big = img.width > img.height ? img.width : img.height;
-            if (big > 256) ImageResize(&img, img.width*256/big, img.height*256/big);
-            p->tex[p->texCount] = LoadTextureFromImage(img);
-            SetTextureFilter(p->tex[p->texCount], TEXTURE_FILTER_BILINEAR);
-            UnloadImage(img);
+            Texture2D t = {};
+            if (IsFileExtension(files.paths[i], ".gif"))
+                t = LoadGif(files.paths[i]);    // кадры крутит UpdateGifs()
+            else if (IsFileExtension(files.paths[i], ".png"))
+            {
+                Image img = LoadImage(files.paths[i]);
+                if (!img.data) continue;
+                int big = img.width > img.height ? img.width : img.height;
+                if (big > 256) ImageResize(&img, img.width*256/big, img.height*256/big);
+                t = LoadTextureFromImage(img);
+                UnloadImage(img);
+            }
+            if (t.id == 0) continue;
+            SetTextureFilter(t, TEXTURE_FILTER_BILINEAR);
+            p->tex[p->texCount] = t;
             snprintf(p->names[p->texCount++], 64, "%s", GetFileName(files.paths[i]));
         }
         UnloadDirectoryFiles(files);
@@ -229,14 +235,12 @@ static void DrawEmitters(const Particles *p, Camera3D cam, bool building)
 
 static void DrawEmitterUI(const Particles *p, Font font)
 {
-    float s = UiScale();
-    DrawTextEx(font, "P партикл  V анимация  F картинка  -/= размер",
-               Vector2{ 20*s, 200*s }, 16*s, 1, RAYWHITE);
+    DrawTextEx(font, "P партикл  V анимация  F картинка  -/= размер", Vector2{ 20, 152 }, 20, 1, RAYWHITE);
     if (p->selected < 0) return;
     const Emitter *e = &p->list[p->selected];
     DrawTextEx(font, TextFormat("Анимация: %s   Картинка: %s   Размер: %.2f",
                                 ANIM_NAMES[e->anim], e->tex, e->size),
-               Vector2{ 20*s, 224*s }, 16*s, 1, SKYBLUE);
+               Vector2{ 20, 176 }, 20, 1, SKYBLUE);
 }
 
 // дым из ствола, рисуется поверх оружия в координатах 640x360
