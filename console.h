@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 #include "raylib.h"
-#include "ui.h"
+#include "scheme.h"
 
 struct Console {
     bool open = false;
@@ -26,15 +26,17 @@ static void Log(Console *c, const char *fmt, ...)
 }
 
 // true: в out лежит введённая команда
-static bool UpdateConsole(Console *c, std::string *out)
+static bool UpdateConsole(Console *c, std::string *out, bool canOpen)
 {
-    if (IsKeyPressed(KEY_F12))
+    if (!c->open)
     {
-        c->open = !c->open;
-        while (GetCharPressed()) {}
+        if (canOpen && IsKeyPressed(KEY_ENTER) && !IsKeyDown(KEY_LEFT_ALT))
+        {
+            c->open = true;
+            while (GetCharPressed()) {}
+        }
         return false;
     }
-    if (!c->open) return false;
     if (IsKeyPressed(KEY_ESCAPE)) { c->open = false; return false; }
     for (int ch; (ch = GetCharPressed()) != 0; )
         if (ch >= 32 && ch < 127 && c->input.size() < 90) c->input += (char)ch;
@@ -43,28 +45,25 @@ static bool UpdateConsole(Console *c, std::string *out)
     if (IsKeyDown(KEY_LEFT_CONTROL) && IsKeyPressed(KEY_V) && GetClipboardText())
         for (const char *s = GetClipboardText(); *s && c->input.size() < 90; s++)
             if (*s >= 32 && *s < 127) c->input += *s;
-    if (!IsKeyPressed(KEY_ENTER) || c->input.empty()) return false;
+    if (!IsKeyPressed(KEY_ENTER) || IsKeyDown(KEY_LEFT_ALT)) return false;
+    if (c->input.empty()) { c->open = false; return false; }
     *out = c->last = c->input;
     c->input.clear();
-    Log(c, "> %s", out->c_str());
+    Log(c, "%s", out->c_str());
     return true;
 }
 
-static void DrawConsole(const Console *c, Font font)
+static void DrawConsole(const Console *c)
 {
     if (!c->open) return;
-    float ui = UiScale(), fs = 18*ui, line = 20*ui;
-    float w = fminf(760*ui, GetScreenWidth() - 20.0f);
-    float x = (GetScreenWidth() - w)/2, y = GetScreenHeight()*0.55f;
-    int rows = (int)((GetScreenHeight() - y - 50*ui)/line);
+    float line = SSize() + 2.0f, y = GetScreenHeight()*0.55f;
+    float x = GetScreenWidth()/2.0f - SWidth("0")*32;
+    int rows = (int)((GetScreenHeight() - y - 60)/line);
     if (rows > 10) rows = 10;
-    DrawRectangle((int)x, (int)y, (int)w, (int)(line*(rows + 1) + 16*ui), Fade(BLACK, 0.8f));
     int first = (int)c->log.size() - rows;
     for (int i = 0; i < rows; i++)
-        if (first + i >= 0)
-            DrawTextEx(font, c->log[first + i].c_str(), Vector2{ x + 8*ui, y + 8*ui + i*line }, fs, 1, RAYWHITE);
-    DrawTextEx(font, TextFormat("> %s_", c->input.c_str()),
-               Vector2{ x + 8*ui, y + 8*ui + rows*line }, fs, 1, YELLOW);
+        if (first + i >= 0) SText(c->log[first + i].c_str(), x, y + i*line, RAYWHITE);
+    SText(TextFormat("%s_", c->input.c_str()), x, y + rows*line, YELLOW);
 }
 
 #endif

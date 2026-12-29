@@ -1394,7 +1394,7 @@ static void DrawMultiplayerHud(const Multiplayer *m, Font font)
 
     if (m->mode == MP_OFFLINE)
     {
-        const char *hint = "F12 !connect — сеть";
+        const char *hint = "";
         float w = MeasureTextEx(font, hint, size*0.9f, 1).x;
         MpText(font, hint, GetScreenWidth() - w - 24.0f*ui, 18.0f*ui, size*0.9f, Fade(RAYWHITE, 0.55f));
         return;
