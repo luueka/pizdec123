@@ -1,4 +1,4 @@
-#ifndef MULTIPLAYER_H
+﻿#ifndef MULTIPLAYER_H
 #define MULTIPLAYER_H
 
 // Базовый мультиплеер поверх сетевого слоя purr (см. purr_bridge.c).
@@ -25,10 +25,11 @@
 #include "inventory.h"
 #include "ui.h"
 #include "purr_bridge.h"
+#include "ragdoll.h"
 
 #define MP_MAX_PLAYERS      16
 #define MP_DEFAULT_PORT     7777
-#define MP_PROTOCOL         2
+#define MP_PROTOCOL         3
 #define MP_MAGIC            0x4D503334u   // "MP34"
 #define MP_STATE_INTERVAL   0.05f         // 20 Гц: состояние клиента -> хост
 #define MP_SNAP_INTERVAL    0.05f         // 20 Гц: снапшот мира -> клиенты
@@ -72,6 +73,7 @@ struct MpPlayer {
     float reload;
     uint8_t held;       // id предмета в руках (0 — пусто)
     uint8_t ammo;
+    uint8_t down, carry;
     float lastSeen;     // GetTime() последнего обновления
 };
 
@@ -284,7 +286,7 @@ static void MpShutdown(Multiplayer *m)
     memset(m->dropAssem, 0, sizeof m->dropAssem);
     memset(m->shots, 0, sizeof m->shots);
     m->shotCursor = 0;
-    m->hurtFlash = 0.0f;
+    m->hurtFlash = 0.0f; me.carrying = me.carriedBy = 0;
     m->pickupTimer = 0.0f;
     MpClearPlayers(m);
 }
@@ -401,7 +403,7 @@ static void MpPutPlayerState(uint8_t *b, int *at, uint8_t id, const MpPlayer *p)
     MpPutF32(b, at, p->hp);
     MpPutU8(b, at, p->held);
     MpPutU8(b, at, p->ammo);
-    MpPutF32(b, at, p->reload);
+    MpPutF32(b, at, p->reload); MpPutU8(b, at, p->down); MpPutU8(b, at, p->carry);
 }
 
 static bool MpGetPlayerState(const uint8_t *b, int size, int *at, uint8_t *id, MpPlayer *p)
@@ -419,6 +421,8 @@ static bool MpGetPlayerState(const uint8_t *b, int size, int *at, uint8_t *id, M
     p->held = held < ITEM_COUNT ? held : 0;
     p->ammo = ammo;
     p->reload = Clamp(MpFinite(reload, 0.0f), 0.0f, 60.0f);
+    if (!MpGetU8(b, size, at, &p->down) || !MpGetU8(b, size, at, &p->carry)) return false;
+    if (p->carry >= MP_MAX_PLAYERS) p->carry = 0;
     return true;
 }
 
@@ -495,7 +499,7 @@ static void MpHandleHello(Multiplayer *m, uint32_t peer, float now)
         p->yaw = 0.0f;
         p->hp = p->maxHp = 100.0f;
         p->held = 0;
-        p->ammo = 0;
+        p->ammo = 0; p->down = p->carry = 0;
         p->reload = 0.0f;
         p->lastSeen = now;
         m->peerOf[id] = peer;
@@ -522,7 +526,7 @@ static void MpHandleState(Multiplayer *m, uint32_t peer, const uint8_t *buf, int
     p->hp = tmp.hp;
     p->held = tmp.held;
     p->ammo = tmp.ammo;
-    p->reload = tmp.reload;
+    p->reload = tmp.reload; p->down = tmp.down; p->carry = tmp.carry;
     p->lastSeen = now;
 }
 
@@ -579,7 +583,7 @@ static void MpHandleSnapshot(Multiplayer *m, uint32_t peer, const uint8_t *buf, 
         p->hp = tmp.hp;
         p->held = tmp.held;
         p->ammo = tmp.ammo;
-        p->reload = tmp.reload;
+        p->reload = tmp.reload; p->down = tmp.down; p->carry = tmp.carry;
         p->lastSeen = now;
     }
     for (int id = 1; id < MP_MAX_PLAYERS; id++)
@@ -670,14 +674,14 @@ static void MpHandleShotAtClient(Multiplayer *m, uint32_t peer, const uint8_t *b
     MpAddShotFx(m, buf, size);
 }
 
-static void MpPutHit(uint8_t *buf, int *at, uint8_t target, uint8_t byId, float dmg)
+static void MpPutHit(uint8_t *buf, int *at, uint8_t target, uint8_t byId, float dmg, Vector3 v = Vector3{})
 {
     MpPutU8(buf, at, target);
     MpPutU8(buf, at, byId);
     MpPutF32(buf, at, dmg);
+    MpPutF32(buf, at, v.x); MpPutF32(buf, at, v.y); MpPutF32(buf, at, v.z);
 }
 
-// Локальный игрок выстрелил: разослать эффект выстрела и урон по попавшим игрокам.
 static void MpLocalShotFired(Multiplayer *m, const ShotResult *shot)
 {
     if (m->mode == MP_OFFLINE || !shot || !shot->fired) return;
@@ -700,9 +704,9 @@ static void MpLocalShotFired(Multiplayer *m, const ShotResult *shot)
         for (int id = 2; id < MP_MAX_PLAYERS; id++)
         {
             if (dmgByTarget[id] <= 0 || !m->peerOf[id]) continue;
-            uint8_t hbuf[16];
+            uint8_t hbuf[32];
             int at = MpHeader(hbuf, MP_PKT_HIT);
-            MpPutHit(hbuf, &at, (uint8_t)id, 1, dmgByTarget[id]);
+            MpPutHit(hbuf, &at, (uint8_t)id, 1, dmgByTarget[id], Vector3Scale(shot->look, 5.0f));
             purr_mp_send(m->peerOf[id], hbuf, (uint32_t)at);
         }
     }
@@ -712,9 +716,9 @@ static void MpLocalShotFired(Multiplayer *m, const ShotResult *shot)
         for (int id = 1; id < MP_MAX_PLAYERS; id++)
         {
             if (dmgByTarget[id] <= 0) continue;
-            uint8_t hbuf[16];
+            uint8_t hbuf[32];
             int hat = MpHeader(hbuf, MP_PKT_HIT);
-            MpPutHit(hbuf, &hat, (uint8_t)id, m->myId, dmgByTarget[id]);
+            MpPutHit(hbuf, &hat, (uint8_t)id, m->myId, dmgByTarget[id], Vector3Scale(shot->look, 5.0f));
             purr_mp_send(0, hbuf, (uint32_t)hat);
         }
     }
@@ -734,67 +738,63 @@ static void MpSendDeath(Multiplayer *m, uint8_t victim, uint8_t byId)
     else if (m->connected) purr_mp_send(0, buf, (uint32_t)at);
 }
 
-static void MpApplyLocalDamage(Multiplayer *m, Player *player, Stats *stats, float dmg, uint8_t byId, float now)
+static void MpApplyLocalDamage(Multiplayer *m, Player *player, Stats *stats, float dmg, uint8_t byId, Vector3 v)
 {
-    (void)player;
-    if (!stats) return;
-    if (!isfinite(dmg) || dmg <= 0.0f) return;
-    if (dmg > 500.0f) dmg = 500.0f;
-    stats->hp -= dmg;
-    m->hurtFlash = 0.45f;
-    if (stats->hp <= 0.0f)
+    if (!stats || !player || !isfinite(dmg) || dmg < 0.0f) return;
+    if (!(Vector3Length(v) <= 30.0f)) v = Vector3{};
+    stats->hp = fmaxf(0.0f, stats->hp - fminf(dmg, 500.0f));
+    if (dmg > 0) m->hurtFlash = 0.45f;
+    else me.noCarry = 0.5f;         // thrown
+    if (!me.down && stats->hp <= 0.0f)
     {
-        // респаун на точке появления с полным здоровьем
-        stats->hp = stats->maxHp;
-        if (player)
-        {
-            player->feet = Vector3{ 0.0f, 0.0f, 6.0f };
-            player->velY = 0.0f;
-            player->onGround = true;
-            if (m->myId > 0 && m->myId < MP_MAX_PLAYERS)
-            {
-                m->players[m->myId].pos = player->feet;
-                m->players[m->myId].render = player->feet;
-            }
-        }
-        m->hurtFlash = 0.8f;
-        snprintf(m->killMsg, sizeof m->killMsg, "Вас убил игрок %u", (unsigned)byId);
+        GoDown(player, false);
+        snprintf(m->killMsg, sizeof m->killMsg, "Вас свалил игрок %u", (unsigned)byId);
         m->killMsgTime = 3.0f;
         MpSendDeath(m, m->myId, byId);
     }
+    if (me.down) Knock(v);
+}
+
+static bool MpGetHit(const uint8_t *b, int size, uint8_t *target, uint8_t *byId, float *dmg, Vector3 *v)
+{
+    int at = 6;
+    return MpGetU8(b, size, &at, target) && MpGetU8(b, size, &at, byId) && MpGetF32(b, size, &at, dmg) &&
+           MpGetF32(b, size, &at, &v->x) && MpGetF32(b, size, &at, &v->y) && MpGetF32(b, size, &at, &v->z);
 }
 
 static void MpHandleHitAtHost(Multiplayer *m, uint32_t peer, const uint8_t *buf, int size,
                               Player *player, Stats *stats, float now)
 {
-    int at = 6;
-    uint8_t target = 0, byId = 0; float dmg = 0;
-    if (!MpGetU8(buf, size, &at, &target) || !MpGetU8(buf, size, &at, &byId) || !MpGetF32(buf, size, &at, &dmg)) return;
+    (void)now;
+    uint8_t target = 0, byId = 0; float dmg = 0; Vector3 v = {};
     uint8_t sender = MpIdForPeer(m, peer);
-    if (!sender) return;
-    (void)byId;
-    if (target == 1)
-    {
-        MpApplyLocalDamage(m, player, stats, dmg, sender, now);
-        return;
-    }
+    if (!sender || !MpGetHit(buf, size, &target, &byId, &dmg, &v)) return;
+    if (target == 1) { MpApplyLocalDamage(m, player, stats, dmg, sender, v); return; }
     if (target < 2 || target >= MP_MAX_PLAYERS) return;
     if (!m->players[target].active || !m->peerOf[target]) return;
-    uint8_t out[16];
+    uint8_t out[32];
     int oat = MpHeader(out, MP_PKT_HIT);
-    MpPutHit(out, &oat, target, sender, dmg);
+    MpPutHit(out, &oat, target, sender, dmg, v);
     purr_mp_send(m->peerOf[target], out, (uint32_t)oat);
 }
 
 static void MpHandleHitAtClient(Multiplayer *m, uint32_t peer, const uint8_t *buf, int size,
                                 Player *player, Stats *stats, float now)
 {
+    (void)now;
     if (!m->connected || peer != m->hostPeer) return;
-    int at = 6;
-    uint8_t target = 0, byId = 0; float dmg = 0;
-    if (!MpGetU8(buf, size, &at, &target) || !MpGetU8(buf, size, &at, &byId) || !MpGetF32(buf, size, &at, &dmg)) return;
-    if (target != m->myId) return;
-    MpApplyLocalDamage(m, player, stats, dmg, byId, now);
+    uint8_t target = 0, byId = 0; float dmg = 0; Vector3 v = {};
+    if (!MpGetHit(buf, size, &target, &byId, &dmg, &v) || target != m->myId) return;
+    MpApplyLocalDamage(m, player, stats, dmg, byId, v);
+}
+
+static void MpThrowBody(Multiplayer *m, int target, Vector3 v)
+{
+    uint8_t out[32];
+    int at = MpHeader(out, MP_PKT_HIT);
+    MpPutHit(out, &at, (uint8_t)target, m->myId, 0.0f, v);
+    if (m->mode == MP_HOST) { if (m->peerOf[target]) purr_mp_send(m->peerOf[target], out, (uint32_t)at); }
+    else if (m->connected) purr_mp_send(0, out, (uint32_t)at);
 }
 
 static void MpHandleDeathAtHost(Multiplayer *m, uint32_t peer, uint8_t *buf, int size)
@@ -1007,7 +1007,7 @@ static void MpHandlePickupReqAtHost(Multiplayer *m, uint32_t peer, const uint8_t
         d->count -= n;
         if (d->count <= 0) { d->count = 0; d->uid = 0; }
 
-        uint8_t out[16];
+        uint8_t out[32];
         int oat = MpHeader(out, MP_PKT_PICKUP_GRANT);
         MpPutU16(out, &oat, (uint16_t)uid);
         MpPutU8(out, &oat, (uint8_t)itemId);
@@ -1040,7 +1040,7 @@ static void MpHandlePickupGrantAtClient(Multiplayer *m, uint32_t peer, const uin
 static void MpClientPickups(Multiplayer *m, Inventory *inv, const Player *player, float dt)
 {
     m->pickupTimer -= dt;
-    if (m->pickupTimer > 0.0f || !inv) return;
+    if (m->pickupTimer > 0.0f || !inv || me.down) return;
     m->pickupTimer = 0.15f;
     for (int i = 0; i < MAX_DROPS; i++)
     {
@@ -1074,8 +1074,8 @@ static int MpCollectTargets(const Multiplayer *m, ShotTarget *out, int max)
     {
         if (id == m->myId || !m->players[id].active) continue;
         out[n].feet = m->players[id].pos;
-        out[n].radius = MP_PLAYER_RADIUS;
-        out[n].height = BODY_HEIGHT;
+        out[n].radius = m->players[id].down ? 0.7f : MP_PLAYER_RADIUS;
+        out[n].height = m->players[id].down ? 0.6f : BODY_HEIGHT;
         out[n].tag = id;
         n++;
     }
@@ -1094,6 +1094,7 @@ static void MpMakeSelfState(const Multiplayer *m, const Inventory *inv, const St
     out->yaw = yaw;
     out->hp = stats ? stats->hp : 100.0f;
     out->maxHp = stats ? stats->maxHp : 100.0f;
+    out->down = me.down; out->carry = me.carrying;
     out->reload = inv ? inv->gun.reload : 0.0f;
     out->ammo = inv ? (uint8_t)Clamp((float)inv->gun.ammo, 0.0f, 255.0f) : 0;
     out->held = 0;
@@ -1262,6 +1263,7 @@ static void DrawNetPlayers(const Multiplayer *m, Camera3D view, const Inventory 
         if (!p->active) continue;
         Vector3 feet = p->render;
         Vector3 center = { feet.x, feet.y + MP_BILLBOARD_HEIGHT*0.5f, feet.z };
+        if (p->down) continue;
         DrawBillboard(view, playerTex, center, MP_BILLBOARD_HEIGHT, Color{ 235, 230, 255, 255 });
         if (!inv || p->held == 0 || p->held >= ITEM_COUNT) continue;
         Texture2D heldTex = inv->tex[p->held];
@@ -1355,7 +1357,7 @@ static void DrawNetPlayerTags(const Multiplayer *m, Camera3D view, Font font)
         if (id == m->myId) continue;
         const MpPlayer *p = &m->players[id];
         if (!p->active) continue;
-        Vector3 head = { p->render.x, p->render.y + BODY_HEIGHT + 0.38f, p->render.z };
+        Vector3 head = { p->render.x, p->render.y + (p->down ? 0.8f : BODY_HEIGHT) + 0.38f, p->render.z };
         Vector3 fwd = Vector3Normalize(Vector3Subtract(view.target, view.position));
         if (Vector3DotProduct(Vector3Subtract(head, view.position), fwd) <= 0.1f) continue;   // за камерой
         Vector2 s = GetWorldToScreen(head, view);
@@ -1392,7 +1394,7 @@ static void DrawMultiplayerHud(const Multiplayer *m, Font font)
 
     if (m->mode == MP_OFFLINE)
     {
-        const char *hint = "F2 — сеть";
+        const char *hint = "F12 !connect — сеть";
         float w = MeasureTextEx(font, hint, size*0.9f, 1).x;
         MpText(font, hint, GetScreenWidth() - w - 24.0f*ui, 18.0f*ui, size*0.9f, Fade(RAYWHITE, 0.55f));
         return;
@@ -1624,7 +1626,7 @@ static void DrawMultiplayerMenu(const Multiplayer *m, Font font)
 
         for (int i = 0; i < l.count; i++) DrawMpButton(font, l.buttons[i], MpButtonLabel(m, i), ui);
 
-        MpText(font, "IP:порт — UDP 7777 • 6 символов — комната • F2 — закрыть меню",
+        MpText(font, "IP:порт — UDP 7777 • 6 символов — комната • закрыть меню",
                left, p.y + 306.0f*ui, 12.5f*ui, Fade(RAYWHITE, 0.55f));
     }
     else
@@ -1667,7 +1669,7 @@ static void DrawMultiplayerMenu(const Multiplayer *m, Font font)
                 MpText(font, "Комната через relay: соединение может занять 10–20 секунд.", left, p.y + 130.0f*ui, 14.0f*ui, Fade(RAYWHITE, 0.7f));
         }
         for (int i = 0; i < l.count; i++) DrawMpButton(font, l.buttons[i], MpButtonLabel(m, i), ui);
-        MpText(font, "F2 — закрыть меню. Игра при этом не ставится на паузу.",
+        MpText(font, "закрыть меню. Игра при этом не ставится на паузу.",
                left, p.y + 306.0f*ui, 12.5f*ui, Fade(RAYWHITE, 0.55f));
     }
 }

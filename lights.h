@@ -1,4 +1,4 @@
-#ifndef LIGHTS_H
+﻿#ifndef LIGHTS_H
 #define LIGHTS_H
 
 #include "editor.h"
@@ -37,7 +37,7 @@ static const char *LIT_FS =
     "in vec3 pos; in vec2 uv; in vec4 col;\n"
     "uniform sampler2D texture0; uniform vec4 colDiffuse;\n"
     "uniform vec3 lampPos[32]; uniform vec4 lampColor[32];\n"
-    "uniform int lampCount; uniform vec3 camPos;\n"
+    "uniform int lampCount; uniform vec3 camPos; uniform int smoothMode;\n"
     "out vec4 finalColor;\n"
     "void main(){\n"
     "  vec4 tx=texture(texture0,uv)*col*colDiffuse; if(tx.a<0.5) discard; vec3 base=tx.rgb;\n"
@@ -49,7 +49,7 @@ static const char *LIT_FS =
     "    float diff=max(dot(n,d/max(len,0.001)),0.0)*0.7+0.3;\n"
     "    light+=lampColor[i].rgb*att*att*diff*1.8;\n"
     "  }\n"
-    "  light=floor(light*16.0+0.5)/16.0;\n"
+    "  if(smoothMode==0) light=floor(light*16.0+0.5)/16.0;\n"
     "  float fog=smoothstep(8.0,40.0,distance(camPos,pos));\n"
     "  vec3 c=mix(base*light, vec3(0.06,0.05,0.2), fog);\n"
     "  finalColor=vec4(c,1.0);\n"
@@ -204,7 +204,7 @@ static void UpdateLamps(Lights *l, Editor *e)
     if (IsKeyPressed(KEY_C)) a->color = (a->color + 1)%5;
     if (IsKeyPressed(KEY_MINUS)) a->radius = fmaxf(a->radius - 1.0f, 2.0f);
     if (IsKeyPressed(KEY_EQUAL)) a->radius = fminf(a->radius + 1.0f, 25.0f);
-    if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE))
+    if (IsKeyPressed(KEY_X))
     {
         *a = l->lamps[--l->count];
         l->selected = -1;

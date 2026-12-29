@@ -1,4 +1,4 @@
-#ifndef PARTICLES_H
+﻿#ifndef PARTICLES_H
 #define PARTICLES_H
 
 #include <math.h>
@@ -140,7 +140,7 @@ static void UpdateEmitters(Particles *p, Editor *ed, Lights *l)
         snprintf(e->tex, 64, "%s", p->names[(FindTex(p, e->tex) + 1)%p->texCount]);
     if (IsKeyPressed(KEY_MINUS)) e->size = fmaxf(e->size - 0.25f, 0.25f);
     if (IsKeyPressed(KEY_EQUAL)) e->size = fminf(e->size + 0.25f, 8.0f);
-    if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE))
+    if (IsKeyPressed(KEY_X))
     {
         *e = p->list[--p->count];
         p->selected = -1;

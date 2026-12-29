@@ -1,4 +1,4 @@
-#ifndef EDITOR_H
+﻿#ifndef EDITOR_H
 #define EDITOR_H
 
 #include <math.h>
@@ -577,7 +577,7 @@ static void UpdateEditor(Editor *e)
         e->drag = -1;
     }
 
-    if (IsKeyPressed(KEY_DELETE) || IsKeyPressed(KEY_BACKSPACE))
+    if (IsKeyPressed(KEY_X))
     {
         int n = 0;
         for (int i = 0; i < e->count; i++)
@@ -650,7 +650,7 @@ static void DrawEditorUI(const Editor *e)
 {
     const char *tools[3] = { "BUILD: MOVE", "BUILD: SIZE", "BUILD: ROTATE" };
     DrawText(tools[e->tool], 20, 20, 30, YELLOW);
-    DrawText("N new  R tool  Shift+click multi  Ctrl+A all  Ctrl+D copy  Del remove  Shift+drag snap",
+    DrawText("N new  R tool  Shift+click multi  Ctrl+A all  Ctrl+D copy  X remove  Shift+drag snap",
              20, 56, 18, RAYWHITE);
     DrawText("Ctrl+G group  Ctrl+U ungroup  G save structure  B place  T tile/stretch  [ ] tile size", 20, 78, 18, RAYWHITE);
     DrawText("RMB look  WASD/QE fly  1-9 material  L lamp  C color  -/= radius  Tab play",
