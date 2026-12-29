@@ -139,8 +139,7 @@ static void UpdateGifs(void)
 
 // Только потоки и пиксели в памяти: текстуры выгружают редактор и партиклы
 static void UnloadGifs(void)
-{
-    for (int i = 0; i < gifCount; i++)
+{    for (int i = 0; i < gifCount; i++)
     {
         if (gifs[i].worker.joinable()) gifs[i].worker.join();
         if (gifs[i].img.data) UnloadImage(gifs[i].img);

@@ -5,6 +5,7 @@
 #include "editor.h"
 #include "lights.h"
 #include "inventory.h"
+#include "offhand.h"
 #include "particles.h"
 #include "multiplayer.h"
 
@@ -145,6 +146,7 @@ int main()
                 ShotTarget targets[MP_MAX_PLAYERS];
                 int targetCount = MpCollectTargets(&mp, targets, MP_MAX_PLAYERS);
                 ShotResult shot = {};
+                UpdateOffHand(&inv);
                 UpdateInventory(&inv, &player, &stats, look, editor.blocks, editor.count,
                                 targets, targetCount, &shot);
                 if (shot.fired) MpLocalShotFired(&mp, &shot);
@@ -188,13 +190,19 @@ int main()
             {
                 Color tint = { 140, 130, 210, 255 };
                 Texture2D gunTex = ViewTexture(&inv);
-                if (gunTex.id != 0)     // оружие целиком вместо рук
+                Texture2D offTex = OffTexture(&inv);
+                if (gunTex.id != 0)     // оружие вместо правой руки
                 {
+                    if (offTex.id != 0) DrawArm(&hands, -1.0f, tint, offTex);
                     DrawGunView(&inv.gun, &hands, gunTex, tint);
                     GunSmoke(&particles, inv.gun.muzzle, inv.gun.smoke > 0);
                     DrawCircle(gameW/2, gameH/2, 1.5f, RAYWHITE);
                 }
-                else DrawArms(&hands, tint, HeldTexture(&inv), true);
+                else
+                {
+                    DrawArm(&hands, -1.0f, tint, offTex);
+                    DrawArm(&hands,  1.0f, tint, HeldTexture(&inv));
+                }
             }
         EndTextureMode();
 
@@ -233,6 +241,7 @@ int main()
                     DrawTextEx(inv.font, ammo, Vector2{ GetScreenWidth() - 20.0f*ui - aw, y }, hudFs, 1, RAYWHITE);
                 }
                 DrawInventory(&inv);
+                DrawOffHand(&inv);
                 DrawNetPlayerTags(&mp, view, inv.font);
                 DrawMultiplayerHud(&mp, inv.font);
             }
